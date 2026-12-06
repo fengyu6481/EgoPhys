@@ -36,9 +36,9 @@ The label script checks that each RGB timestamp has a matching depth file. The e
 
 ### Target construction
 
-- **Force.** Read the gravity- and bias-compensated `wrench_ext.force.{x,y,z}_filt` columns in newtons. The upstream gripper export applies a fourth-order, 15 Hz Butterworth low-pass filter with forward-backward filtering. Peak force is the maximum Euclidean norm over the full verified interaction window.
+- **Force.** Read the gravity- and bias-compensated `wrench_ext.force.{x,y,z}_filt` columns in newtons. The upstream gripper export applies a fourth-order, 15 Hz Butterworth low-pass filter with forward-backward filtering. The interaction interval is the manually verified start and end time recorded for each clip in `data/boundaries.json`. Peak force is the maximum Euclidean norm over that full interval, without restricting the maximum to samples above 2 N. The strict 2 N threshold is used to define the work-integration contact runs.
 - **Coordinate frames and synchronization.** Rotate the force from the F/T sensor frame into the gripper Aria device frame using the released calibrations. Linearly interpolate the device-frame linear and angular velocities at the F/T timestamps, using a 5 ms nearest-pose tolerance. Compute TCP velocity as `v_device + omega_device × r_device_to_TCP` in the same frame. Frame-level supervision uses nearest F/T samples with a separate 5 ms validity mask.
-- **Work.** Contact samples satisfy `||F|| > 2 N`. Compute signed translational power `F · v_TCP` using the recorded sign convention. Integrate within each contiguous contact run by the trapezoidal rule on the F/T timestamps in seconds. The absolute value is applied once to the sum of the signed run integrals. The work label excludes the torque–angular velocity term. In Fig. 3, the ground-truth curve shows the absolute value of the running signed integral. Its endpoint, 0.338 J, equals the clip-level evaluation label. [Hoi! T2 task](https://hoi-dataset.ethz.ch/workshop.html#ws-challenge) · [Label implementation](egophys/labels.py)
+- **Work.** Contact samples satisfy `||F|| > 2 N`. Compute signed translational power `F · v_TCP` using the recorded sign convention. Integrate within each contiguous contact run by the trapezoidal rule on the F/T timestamps in seconds. The absolute value is applied once to the sum of the signed run integrals. The work label excludes the torque–angular velocity term. In Fig. 3, the ground-truth curve shows the absolute value of the running signed integral. Its endpoint, 0.338 J, equals the clip-level evaluation label. This implementation follows the public Hoi! T2 target formulation. The organizer's hidden target-generation implementation is unavailable, so exact label-by-label identity with hidden challenge annotations has not been independently verified. [Hoi! T2 task](https://hoi-dataset.ethz.ch/workshop.html#ws-challenge) · [Label implementation](egophys/labels.py)
 
 ### Check one recording
 
@@ -127,19 +127,23 @@ egophys predict --split "$PARTITIONS_JSON" "${features[@]}" \
   --checkpoint runs/full_seed1/best.pt --output runs/full_seed1_predictions
 ```
 
-Training selects the checkpoint by the sum of validation MAEs divided by the two train-only scales. It saves the configuration, per-epoch history, and validation metrics. Evaluation reports MAE, MedianAE, RMSE, and MRE independently for both targets. Use `--precision bf16` on compatible GPUs and the same precision for training and evaluation. Use `--cache-memory` during training when approximately 32 GB of host memory is available for decoded features.
+Training uses AdamW (learning rate 2e-4, weight decay 0.03), cosine decay to 1e-6, gradient clipping at 5, batch size 2, and 60 epochs by default. Scalar L1 errors are normalized by the 75th percentile of positive targets in the training partition, with lower bounds of 1 N for force and 0.05 J for work. The checkpoint is selected by the sum of validation MAEs divided by those scales. Config, seed, source revision, split and manifest hashes, per-epoch history, selected checkpoint, and validation metrics are saved for each run. Predictions use separate non-negative regression heads for force and work. Evaluation reports MAE, MedianAE, RMSE, and MRE for each target. MRE is the mean of |prediction - target| / max(|target|, 1e-8). It can become very large for targets near zero and should be interpreted alongside the absolute-error metrics. Use `--precision bf16` on compatible GPUs and the same precision for training and evaluation. Use `--cache-memory` when sufficient host memory is available for decoded features.
 
 Prediction accepts a split file or `--ids` with a JSON array of recording-qualified clip IDs. It writes `predictions.json` and `submission.zip`. Each prediction is keyed by its sequence directory name and has two fields, `max_force_n` and `work_j`. The export checks that these directory names are unique.
 
-### Experiment configurations
+### Baselines and ablations
 
-| Table | Configuration | `--variant` |
+All listed variants use the same optimizer, training duration, training-partition-only target scales, checkpoint selection rule, and evaluation code. DINOv3-only and DA3-only baselines use spatial average pooling of their respective frame features. #A (`dino_da3`) average-pools both streams, concatenates them per frame, and uses target-specific masked temporal attention pooling with separate regression heads. #B (`casa`) adds bidirectional cross-attention and spatial attention over the two 7×7 grids before the same target-specific temporal pooling. #C (`tmtr`) adds semantic, event, and motion temporal experts and separate force/work gates. The full model adds two training-only dense supervision losses to #C.
+
+The full-model objective adds 0.06 times each of the following masked losses to the normalized scalar L1 objective: Smooth-L1 on frame-level mean force and binary cross-entropy on the loaded envelope. The envelope marks valid frames between the first and last contact frames. These auxiliary heads are removed at inference. In the paper's reported evaluation, adding CASA (#B) to #A changes force/work MAE from 8.796/1.624 to 7.776/1.456, adding TMTR (#C) changes them to 5.982/1.103, and adding the auxiliary losses in the full model changes them to 5.205/0.894. These are the reported results for that paper evaluation protocol, not a claim of results on every user-provided object-level partition.
+
+| Paper table | Configuration | `--variant` |
 | --- | --- | --- |
 | 1 | DINOv3 only, DA3 only, both features | `dino`, `da3`, `dino_da3` |
 | 2 | #A, #B, #C, full model | `dino_da3`, `casa`, `tmtr`, `full` |
 | 3 | Semantic, event, motion, all (concat), all (gate) | `semantic`, `event`, `motion`, `concat`, `full` |
 
-The component ablation uses the same normalized scalar loss throughout and enables the two frame-level auxiliary losses for the full model. Expert comparisons share the full training objective.
+The paper includes one illustrative successful prediction. It does not provide a representative set of failure cases or a systematic qualitative error analysis. The released evaluation command writes per-clip predictions and errors for a user-provided partition, which can be used to inspect such cases locally without publishing clip-level split assignments.
 
 ## License
 
