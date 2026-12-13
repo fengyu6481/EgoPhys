@@ -108,7 +108,7 @@ Repeat `--da3-dir` for several DA3 cache roots. The feature files and annotation
 
 ## Train and evaluate
 
-Set `PARTITIONS_JSON` to your local JSON file with non-empty `train`, `val`, and `test` arrays of recording-qualified clip IDs. To obtain IDs, join each manifest's `recording_uid` and each label row's `sample_id` with `__`. Keep each clip in only one array. For object-level evaluation, assign complete object identities to exactly one partition before sampling clips, so no object appears in more than one partition. The partition file is supplied by the user.
+The dataset contains 336 labeled clips from 22 gripper recordings across 18 scenes, with one open and one close interaction for each of 168 objects. For the reported evaluation, 36 objects (72 clips) are held out from training. For each held-out object, one action is randomly assigned to validation and the other to test, giving 264/36/36 training/validation/test clips. The training set shares no object with the test set. Recordings and scenes may occur in multiple partitions, while the manually verified interaction windows are temporally disjoint. The partition file is supplied by the user and is not included in this repository. Set `PARTITIONS_JSON` to that local JSON file with non-empty `train`, `val`, and `test` arrays of recording-qualified clip IDs. To obtain IDs, join each manifest's `recording_uid` and each label row's `sample_id` with `__`.
 
 ```bash
 features=(--compact-dir prepared/features/compact --spatial-dir prepared/features/spatial \
